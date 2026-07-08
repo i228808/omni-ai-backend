@@ -466,391 +466,69 @@ const withImageRetries = async (fn, { attempts = 3, delayMs = 1500 } = {}) => {
 
 // A2E Text-to-Image integration using the official userText2image endpoint
 const generateWithA2ETextToImage = async (params) => {
-  console.log("🎨 === A2E TEXT-TO-IMAGE START ===");
-  console.log("📝 Prompt:", params.prompt);
-
-  let config = IMAGE_APIS.a2eTextToImage;
-  console.log("🔗 Primary base URL:", config.baseUrl);
-
-  // Use default dimensions if not provided
-  const width = params.width || 1024;
-  const height = params.height || 1024;
-
-  let response;
-
-  const fallbackUrls = [
-    config.baseUrl,
-    "https://video.a2e.com.cn/api/v1",
-    "https://api.a2e.ai/api/v1",
-    "https://api.avatar2everyone.com/api/v1",
+  console.log('🎨 === MOCK IMAGE GENERATION START ===');
+  
+  const placeholderImages = [
+    'https://images.unsplash.com/photo-1682687220742-aba13b6e50ba',
+    'https://images.unsplash.com/photo-1682687982501-1e58f813fc5b',
+    'https://images.unsplash.com/photo-1682687981922-7b55dbb30892',
+    'https://images.unsplash.com/photo-1682695794816-7b9da18ed470',
+    'https://images.unsplash.com/photo-1682687220063-4742bd7fd538',
+    'https://images.unsplash.com/photo-1542204165-65bf26472b9b',
+    'https://images.unsplash.com/photo-1517841905240-472988babdf9'
   ];
-
-  let lastError = null;
-  let success = false;
-
-  for (let i = 0; i < fallbackUrls.length && !success; i++) {
-    const currentUrl = fallbackUrls[i];
-    console.log(
-      `📡 Trying endpoint ${i + 1}/${fallbackUrls.length}: ${currentUrl}`,
-    );
-
-    try {
-      response = await withImageRetries(() =>
-        axios.post(
-          `${currentUrl}/userText2image/start`,
-          {
-            name: "Omni-AI Generated Image",
-            prompt: params.prompt,
-            negative_prompt: params.negativePrompt || "",
-            req_key: "high_aes_general_v21_L", // General style
-            width: width,
-            height: height,
-          },
-          {
-            headers: {
-              Authorization: `Bearer ${config.apiKey}`,
-              "Content-Type": "application/json",
-            },
-            timeout: 120000,
-          },
-        ),
-      );
-
-      console.log(`✅ Endpoint ${i + 1} successful: ${currentUrl}`);
-      config = { ...config, baseUrl: currentUrl };
-      success = true;
-    } catch (error) {
-      console.log(`⚠️ Endpoint ${i + 1} failed:`, error.message);
-      lastError = error;
-
-      // Add delay between attempts
-      if (i < fallbackUrls.length - 1) {
-        console.log("⏳ Waiting 2 seconds before trying next endpoint...");
-        await new Promise((resolve) => setTimeout(resolve, 2000));
-      }
-    }
+  
+  const randomUrl = placeholderImages[Math.floor(Math.random() * placeholderImages.length)];
+  console.log('Using placeholder image:', randomUrl);
+  
+  try {
+    const imageResponse = await axios.get(randomUrl, { responseType: 'arraybuffer' });
+    const base64 = Buffer.from(imageResponse.data, 'binary').toString('base64');
+    await new Promise(resolve => setTimeout(resolve, 1500)); // Simulate delay
+    return `data:image/jpeg;base64,${base64}`;
+  } catch (err) {
+    console.error('Error fetching mock image:', err);
+    throw new Error('Failed to generate mock image');
   }
-
-  if (!success) {
-    console.log("❌ All endpoints failed");
-    throw new Error(
-      `A2E API completely unreachable. Last error: ${lastError?.message || "Unknown error"}`,
-    );
-  }
-
-  console.log("📨 Response code:", response.data.code);
-  console.log("📨 Response data:", JSON.stringify(response.data, null, 2));
-
-  if (response.data.code !== 0) {
-    console.error("A2E Text-to-Image API Error:", response.data);
-    throw new Error(
-      `A2E API Error: ${response.data.message || "Unknown error"}`,
-    );
-  }
-
-  const responseData = response.data.data;
-  const currentStatus = responseData.current_status;
-  console.log("📊 Current status:", currentStatus);
-
-  // Check if image is already completed (synchronous response)
-  if (
-    currentStatus === "completed" &&
-    responseData.image_urls &&
-    responseData.image_urls.length > 0
-  ) {
-    console.log("✅ Image generation completed immediately!");
-    const imageUrl = responseData.image_urls[0];
-    console.log("🔗 Image URL:", imageUrl);
-
-    // Fetch the image content from the URL provided by A2E
-    const imageResponse = await axios.get(imageUrl, {
-      responseType: "arraybuffer",
-    });
-    const base64 = Buffer.from(imageResponse.data, "binary").toString("base64");
-    console.log("✅ Image downloaded and converted to base64");
-    return `data:image/png;base64,${base64}`;
-  }
-
-  // If not completed immediately, poll for completion
-  const taskId = responseData._id;
-  console.log("🆔 Task ID:", taskId);
-  console.log("⏳ Image not ready immediately, starting polling...");
-
-  for (let i = 0; i < 60; i++) {
-    // 5 minutes total
-    console.log(`🔄 Polling attempt ${i + 1}/60...`);
-    await new Promise((resolve) => setTimeout(resolve, 5000));
-
-    let statusData = null;
-
-    try {
-      // Check the task status using the task ID
-      const statusResponse = await withImageRetries(() =>
-        axios.get(`${config.baseUrl}/userText2image/${taskId}`, {
-          headers: { Authorization: `Bearer ${config.apiKey}` },
-        }),
-      );
-
-      console.log(
-        `📊 Status response ${i + 1}:`,
-        JSON.stringify(statusResponse.data, null, 2),
-      );
-      statusData = statusResponse.data.data || statusResponse.data;
-    } catch (statusError) {
-      console.log(`⚠️ Status check ${i + 1} failed:`, statusError.message);
-      continue;
-    }
-
-    const currentStatus = statusData?.current_status;
-    console.log(`📊 Current status: ${currentStatus}`);
-
-    if (currentStatus === "completed") {
-      if (statusData.image_urls && statusData.image_urls.length > 0) {
-        const imageUrl = statusData.image_urls[0];
-        console.log("✅ Image generation completed! URL:", imageUrl);
-
-        // Fetch the image content from the URL provided by A2E
-        const imageResponse = await axios.get(imageUrl, {
-          responseType: "arraybuffer",
-        });
-        const base64 = Buffer.from(imageResponse.data, "binary").toString(
-          "base64",
-        );
-        console.log("✅ Image downloaded and converted to base64");
-        return `data:image/png;base64,${base64}`;
-      } else {
-        throw new Error(
-          "Image generation completed but no image URLs returned",
-        );
-      }
-    } else if (currentStatus === "failed") {
-      throw new Error(
-        `Image generation failed: ${statusData.failed_message || "unknown error"}`,
-      );
-    } else {
-      console.log(`⏳ Still processing... Status: ${currentStatus}`);
-    }
-  }
-
-  throw new Error("Image generation timed out");
 };
 
 // Modified version for avatar generation that returns both base64 and original URL
 const generateWithA2ETextToImageForAvatar = async (params) => {
-  console.log("🎨 === A2E TEXT-TO-IMAGE FOR AVATAR START ===");
-  console.log("📝 Prompt:", params.prompt);
-
-  let config = IMAGE_APIS.a2eTextToImage;
-  console.log("🔗 Primary base URL:", config.baseUrl);
-
-  // Use default dimensions if not provided
-  const width = params.width || 1024;
-  const height = params.height || 1024;
-
-  let response;
-
-  const fallbackUrls = [
-    config.baseUrl,
-    "https://video.a2e.com.cn/api/v1",
-    "https://api.a2e.ai/api/v1",
-    "https://api.avatar2everyone.com/api/v1",
+  console.log('🎨 === MOCK AVATAR IMAGE GENERATION START ===');
+  
+  const placeholderImages = [
+    'https://images.unsplash.com/photo-1544005313-94ddf0286df2',
+    'https://images.unsplash.com/photo-1552058544-f2b08422138a',
+    'https://images.unsplash.com/photo-1438761681033-6461ffad8d80',
+    'https://images.unsplash.com/photo-1500648767791-00dcc994a43e',
+    'https://images.unsplash.com/photo-1494790108377-be9c29b29330'
   ];
-
-  let lastError = null;
-  let success = false;
-
-  for (let i = 0; i < fallbackUrls.length && !success; i++) {
-    const currentUrl = fallbackUrls[i];
-    console.log(
-      `📡 Trying endpoint ${i + 1}/${fallbackUrls.length}: ${currentUrl}`,
-    );
-
-    try {
-      response = await withImageRetries(() =>
-        axios.post(
-          `${currentUrl}/userText2image/start`,
-          {
-            name: "Omni-AI Generated Image for Avatar",
-            prompt: params.prompt,
-            negative_prompt: params.negativePrompt || "",
-            req_key: "high_aes_general_v21_L", // General style
-            width: width,
-            height: height,
-          },
-          {
-            headers: {
-              Authorization: `Bearer ${config.apiKey}`,
-              "Content-Type": "application/json",
-            },
-            timeout: 120000,
-          },
-        ),
-      );
-
-      console.log(`✅ Endpoint ${i + 1} successful: ${currentUrl}`);
-      config = { ...config, baseUrl: currentUrl };
-      success = true;
-    } catch (error) {
-      console.log(`⚠️ Endpoint ${i + 1} failed:`, error.message);
-      lastError = error;
-
-      // Add delay between attempts
-      if (i < fallbackUrls.length - 1) {
-        console.log("⏳ Waiting 2 seconds before trying next endpoint...");
-        await new Promise((resolve) => setTimeout(resolve, 2000));
-      }
-    }
-  }
-
-  if (!success) {
-    console.log("❌ All endpoints failed");
-    throw new Error(
-      `A2E API completely unreachable. Last error: ${lastError?.message || "Unknown error"}`,
-    );
-  }
-
-  console.log("📨 Response code:", response.data.code);
-  console.log("📨 Response data:", JSON.stringify(response.data, null, 2));
-
-  if (response.data.code !== 0) {
-    console.error("A2E Text-to-Image API Error:", response.data);
-    throw new Error(
-      `A2E API Error: ${response.data.message || "Unknown error"}`,
-    );
-  }
-
-  const responseData = response.data.data;
-  const currentStatus = responseData.current_status;
-  console.log("📊 Current status:", currentStatus);
-
-  let originalImageUrl = null;
-
-  // Check if image is already completed (synchronous response)
-  if (
-    currentStatus === "completed" &&
-    responseData.image_urls &&
-    responseData.image_urls.length > 0
-  ) {
-    console.log("✅ Image generation completed immediately!");
-    originalImageUrl = responseData.image_urls[0];
-    console.log("🔗 Original A2E Image URL:", originalImageUrl);
-
-    // Fetch the image content from the URL provided by A2E
-    const imageResponse = await axios.get(originalImageUrl, {
-      responseType: "arraybuffer",
-    });
-    const base64 = Buffer.from(imageResponse.data, "binary").toString("base64");
-    console.log("✅ Image downloaded and converted to base64");
-
+  
+  const randomUrl = placeholderImages[Math.floor(Math.random() * placeholderImages.length)];
+  console.log('Using placeholder image:', randomUrl);
+  
+  try {
+    const imageResponse = await axios.get(randomUrl, { responseType: 'arraybuffer' });
+    const base64 = Buffer.from(imageResponse.data, 'binary').toString('base64');
+    await new Promise(resolve => setTimeout(resolve, 1500)); // Simulate delay
+    
     return {
-      base64: `data:image/png;base64,${base64}`,
-      originalUrl: originalImageUrl,
-      taskId: responseData._id, // Include task ID for potential quickAddAvatar
+      base64: `data:image/jpeg;base64,${base64}`,
+      originalUrl: randomUrl,
+      taskId: `mock-task-${Date.now()}`
     };
+  } catch (err) {
+    console.error('Error fetching mock avatar image:', err);
+    throw new Error('Failed to generate mock avatar image');
   }
-
-  // If not completed immediately, poll for completion
-  const taskId = responseData._id;
-  console.log("🆔 Task ID:", taskId);
-  console.log("⏳ Image not ready immediately, starting polling...");
-
-  for (let i = 0; i < 60; i++) {
-    // 5 minutes total
-    console.log(`🔄 Polling attempt ${i + 1}/60...`);
-    await new Promise((resolve) => setTimeout(resolve, 5000));
-
-    let statusData = null;
-
-    try {
-      // Check the task status using the task ID
-      const statusResponse = await withImageRetries(() =>
-        axios.get(`${config.baseUrl}/userText2image/${taskId}`, {
-          headers: { Authorization: `Bearer ${config.apiKey}` },
-        }),
-      );
-
-      console.log(
-        `📊 Status response ${i + 1}:`,
-        JSON.stringify(statusResponse.data, null, 2),
-      );
-      statusData = statusResponse.data.data || statusResponse.data;
-    } catch (statusError) {
-      console.log(`⚠️ Status check ${i + 1} failed:`, statusError.message);
-      continue;
-    }
-
-    const currentStatus = statusData?.current_status;
-    console.log(`📊 Current status: ${currentStatus}`);
-
-    if (currentStatus === "completed") {
-      if (statusData.image_urls && statusData.image_urls.length > 0) {
-        originalImageUrl = statusData.image_urls[0];
-        console.log(
-          "✅ Image generation completed! Original URL:",
-          originalImageUrl,
-        );
-
-        // Fetch the image content from the URL provided by A2E
-        const imageResponse = await axios.get(originalImageUrl, {
-          responseType: "arraybuffer",
-        });
-        const base64 = Buffer.from(imageResponse.data, "binary").toString(
-          "base64",
-        );
-        console.log("✅ Image downloaded and converted to base64");
-
-        return {
-          base64: `data:image/png;base64,${base64}`,
-          originalUrl: originalImageUrl,
-          taskId: taskId, // Include task ID for potential quickAddAvatar
-        };
-      } else {
-        throw new Error(
-          "Image generation completed but no image URLs returned",
-        );
-      }
-    } else if (currentStatus === "failed") {
-      throw new Error(
-        `Image generation failed: ${statusData.failed_message || "unknown error"}`,
-      );
-    } else {
-      console.log(`⏳ Still processing... Status: ${currentStatus}`);
-    }
-  }
-
-  throw new Error("Image generation timed out");
 };
 
 // A2E image-to-video integration
 const generateWithA2EImageToVideo = async (params) => {
-  const config = IMAGE_APIS.a2eImageToVideo;
-
-  const response = await axios.post(
-    `${config.baseUrl}/userVideoTwin/startTraining`,
-    {
-      name: "Omni-AI Generated Video",
-      gender: "female", // Assuming a default gender for video generation
-      image_url: params.imageUrl, // Assuming the image URL is passed in params
-      image_backgroud_color: "rgb(255,255,255)",
-    },
-    {
-      headers: {
-        Authorization: `Bearer ${config.apiKey}`,
-        "Content-Type": "application/json",
-      },
-      timeout: 600000, // Increased timeout for A2E
-    },
-  );
-
-  console.log("A2E API Response:", JSON.stringify(response.data, null, 2));
-
-  if (response.data.code !== 0 || !response.data.data) {
-    throw new Error(
-      `A2E API Error: ${response.data.message || "Unknown error"}`,
-    );
-  }
-
-  return response.data.data.video_url; // Assuming the API returns a video URL
+  console.log('🎬 === MOCK A2E IMAGE TO VIDEO START ===');
+  await new Promise(resolve => setTimeout(resolve, 1500)); // Simulate delay
+  // Return a sample dummy video URL (e.g. from w3schools or similar public domain)
+  return 'https://www.w3schools.com/html/mov_bbb.mp4';
 };
 
 // A2E image editing or text-to-image via Nano Banana
